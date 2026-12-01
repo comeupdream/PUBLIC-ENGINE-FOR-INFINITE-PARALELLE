@@ -1,0 +1,20 @@
+# Checks that the PRIVATE_REPO_TOKEN secret can read and write comeupdream/INFINITE-PARALLEL-LABS (prints no secret).
+name: Check the token
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: comeupdream/INFINITE-PARALLEL-LABS
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          sparse-checkout: config
+          sparse-checkout-cone-mode: true
+      - name: Read and write
+        run: |
+          echo "read: ok ($(git log -1 --format=%h))"
+          git push --dry-run origin HEAD:refs/heads/main >/dev/null 2>&1 && echo "write: ok" || { echo "::error::the token can read but not push: give it Contents read and write"; exit 1; }
