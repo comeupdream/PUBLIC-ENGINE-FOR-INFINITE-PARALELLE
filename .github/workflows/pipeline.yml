@@ -45,6 +45,10 @@ jobs:
     - uses: actions/setup-python@v5
       with:
         python-version: '3.12'
+    - name: Free runner disk (the 2026-12-02 run died after four hours with "No space left on device" and saved nothing)
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+        df -h / | tail -1
     - name: Image tooling for Asset Forge (Pillow + numpy)
       run: python -m pip install --quiet pillow numpy
     - name: Run
@@ -63,7 +67,40 @@ jobs:
         case "$IN_STATE" in *[!A-Za-z]*) echo "::error::state is two letters"; exit 1;; esac
         git config user.name  "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
-        node bin/ipl.mjs $IN_STAGES ${IN_ONLY:+--only "$IN_ONLY"} ${IN_VERTICAL:+--vertical "$IN_VERTICAL"} ${IN_STATE:+--state "$IN_STATE"} ${IN_FORCE:+--force} || echo "::warning::some stages failed; see reports/last-run.json"
+        # One stage at a time, committed after each (2026-12-03: four runs of 70-ish shops each died after 2.5-5 hours
+        # with the runner lost, so the Commit step never ran and every hour of audit was thrown away). The run's own
+        # config is copied out first, because ci-commit.sh resets the checkout to main between stages.
+        cp config/run.json .ci-run.json
+        # Memory and disk every three minutes, so a lost runner leaves a trail (2026-12-03: the runs that died in audit
+        # had filled the disk with Chrome profiles; the runner's own log ended "No space left on device").
+        ( while sleep 180; do echo "[resources $(date -u +%H:%M)] $(free -m | awk '/Mem:/{print "mem used "$3"/"$2" MB"}') · $(df -h / | awk 'NR==2{print "disk "$3" used, "$4" free"}') · tmp $(du -sh /tmp 2>/dev/null | cut -f1) · chrome $(pgrep -c chrome || echo 0)"; done ) &
+        STAGES="$IN_STAGES"; [ -n "$STAGES" ] || STAGES=$(jq -r '(.stages // []) | join(" ")' .ci-run.json)
+        if [ -z "$STAGES" ] || [ -n "$IN_VERTICAL$IN_STATE" ]; then
+          node bin/ipl.mjs --run .ci-run.json $IN_STAGES ${IN_ONLY:+--only "$IN_ONLY"} ${IN_VERTICAL:+--vertical "$IN_VERTICAL"} ${IN_STATE:+--state "$IN_STATE"} ${IN_FORCE:+--force} || echo "::warning::some stages failed; see reports/last-run.json"
+        else
+          QS=$(jq -r '(.queues // []) | join(",")' .ci-run.json)
+          for ST in $STAGES; do
+            echo "::group::stage $ST"
+            if [ "$ST" = audit ]; then
+              # The audit runs in chunks (config/run.json auditChunk, 15 by default) and commits after each one, so a
+              # lost runner costs one chunk. Sites audited in the last two weeks are skipped, so each pass moves on.
+              CHUNK=$(jq -r '.auditChunk // 15' .ci-run.json)
+              for PASS in $(seq 1 60); do
+                LEFT=$(node scripts/audit-sites.mjs ${QS:+--queues "$QS"} ${IN_ONLY:+--only "$IN_ONLY"} --count | sed -n 's/^left: //p')
+                echo "audit pass $PASS: ${LEFT:-?} left"
+                [ "${LEFT:-0}" -gt 0 ] || break
+                node bin/ipl.mjs --run .ci-run.json audit --audit-max "$CHUNK" ${IN_ONLY:+--only "$IN_ONLY"} ${IN_FORCE:+--force} || echo "::warning::audit pass $PASS had failures"
+                rm -rf /tmp/cdp-* 2>/dev/null || true
+                bash scripts/ci-commit.sh "Pipeline: audit pass $PASS ($QS)" || true
+                [ -z "$IN_FORCE" ] || break   # --force audits everything again in one go; no loop
+              done
+            else
+              node bin/ipl.mjs --run .ci-run.json $ST ${IN_ONLY:+--only "$IN_ONLY"} ${IN_FORCE:+--force} || echo "::warning::stage $ST had failures; see reports/last-run.json"
+              bash scripts/ci-commit.sh "Pipeline: $ST ($QS)" || true
+            fi
+            echo "::endgroup::"
+          done
+        fi
     - name: Commit results
       if: always()
       run: |
