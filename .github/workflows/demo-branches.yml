@@ -22,8 +22,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+    - name: Free disk
+      run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost; df -h / | tail -1
+    - name: Paths
+      id: paths
+      env:
+        ONLY: ${{ inputs.only }}
+      run: |
+        case "$ONLY" in *[!a-z0-9,-]*) echo "::error::only may use a-z, 0-9, - and ,"; exit 1;; esac
+        {
+          echo 'list<<EOF'
+          if [ -n "$ONLY" ]; then
+            printf '%s\n' /scripts/ /generator/ /config/ /demos/_core/ /demos/deployments.json
+            for s in $(echo "$ONLY" | tr ',' ' '); do b=$(echo "$s" | sed -E 's/-v[0-9]+$//'); printf '%s\n' "/demos/$s/" "/prospects/$b/business.json" "/prospects/$b/profile.json"; done
+          else
+            echo '/*'
+          fi
+          echo EOF
+        } >> "$GITHUB_OUTPUT"
     - uses: actions/checkout@v4
       with:
+        fetch-depth: 1
+        sparse-checkout: ${{ steps.paths.outputs.list }}
+        sparse-checkout-cone-mode: false
         repository: comeupdream/INFINITE-PARALLEL-LABS
         token: ${{ secrets.PRIVATE_REPO_TOKEN }}
         ref: ${{ inputs.ref || 'main' }}

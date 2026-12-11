@@ -38,8 +38,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
+    - name: Paths to check out
+      id: paths
+      env:
+        ONLY: ${{ inputs.only }}
+      run: |
+        case "$ONLY" in *[!a-z0-9,-]*) echo "::error::only may use a-z, 0-9, - and ,"; exit 1;; esac
+        {
+          echo 'list<<EOF'
+          echo '/*'
+          echo '!/demos/'
+          echo '!/blueprints/'
+          if [ -n "$ONLY" ]; then echo '!/prospects/'; for s in $(echo "$ONLY" | tr ',' ' '); do echo "/prospects/$s/"; done; fi
+          echo 'EOF'
+        } >> "$GITHUB_OUTPUT"
     - uses: actions/checkout@v4
       with:
+        fetch-depth: 1
+        sparse-checkout-cone-mode: false
+        sparse-checkout: ${{ steps.paths.outputs.list }}
         repository: comeupdream/INFINITE-PARALLEL-LABS
         token: ${{ secrets.PRIVATE_REPO_TOKEN }}
         ref: ${{ inputs.ref || 'main' }}
@@ -61,11 +78,11 @@ jobs:
       run: |
         git config user.name  "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
-        git add prospects leads/scan
+        git add --sparse prospects leads/scan
         if git diff --cached --quiet; then echo "Nothing new."; exit 0; fi
         git commit -m "Prospect scan: $(ls queue/*.json | wc -l) queue file(s)"
         for i in 1 2 3 4 5; do
-          git pull --rebase -X theirs --autostash origin main && git push origin HEAD:main && { echo "Pushed on attempt $i."; exit 0; }
+          git pull --rebase -X theirs --autostash --depth=50 origin main && git push origin HEAD:main && { echo "Pushed on attempt $i."; exit 0; }
           echo "Attempt $i failed; retrying…"; sleep $((2 ** i))
         done
         echo "::error::Could not push the scan results." >&2; exit 1
