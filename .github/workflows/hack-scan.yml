@@ -8,6 +8,10 @@ on:
         description: Comma-separated slugs (blank = every WordPress site)
         default: ''
         required: false
+      all:
+        description: true = every audited site, any platform (about 4,200), not only WordPress
+        default: 'false'
+        required: false
       ref:
         description: Branch of comeupdream/INFINITE-PARALLEL-LABS to run (main unless a side run such as pipeline-run-i)
         required: false
@@ -20,7 +24,7 @@ concurrency:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     steps:
     - uses: actions/checkout@v4
       with:
@@ -41,16 +45,18 @@ jobs:
     - name: Scan
       env:
         ONLY: ${{ inputs.only }}
+        ALL: ${{ inputs.all }}
       run: |
         case "$ONLY" in *[!a-z0-9,-]*) echo "::error::only may use a-z, 0-9, - and ,"; exit 1;; esac
-        node scripts/hack-scan.mjs ${ONLY:+--only "$ONLY"}
+        [ "$ALL" = "true" ] && FLAG=--all || FLAG=
+        node scripts/hack-scan.mjs $FLAG ${ONLY:+--only "$ONLY"}
     - name: Commit results
       run: |
         git config user.name  "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
         git add --sparse reports/hack-scan.json reports/HACK-SCAN.md
         if git diff --cached --quiet; then echo "Nothing new."; exit 0; fi
-        git commit -q -m "Hack scan: $(node -e 'const c=require("./reports/hack-scan.json").counts; console.log(`${c.hacked} likely hacked, ${c.suspicious} suspicious of ${c.sites} WordPress sites`)')"
+        git commit -q -m "Hack scan: $(node -e 'const c=require("./reports/hack-scan.json").counts; console.log(`${c.hacked} likely hacked, ${c.suspicious} suspicious of ${c.sites} sites`)')"
         for i in 1 2 3 4 5; do
           git pull --rebase -X theirs --autostash --depth=50 origin main && git push origin HEAD:main && { echo "Pushed on attempt $i."; exit 0; }
           echo "Attempt $i failed; retrying…"; sleep $((2 ** i))
