@@ -8,6 +8,10 @@ on:
         description: Comma-separated slugs (blank = every demo signed off)
         default: ''
         required: false
+      no_age:
+        description: Skip the Internet Archive look-up (much faster; the email leaves out how old their site is)
+        type: boolean
+        default: false
       ref:
         description: Branch of comeupdream/INFINITE-PARALLEL-LABS to run (main unless a side run such as pipeline-run-i)
         required: false
@@ -33,9 +37,10 @@ jobs:
     - name: Archive dates and demo pictures
       env:
         ONLY: ${{ inputs.only }}
+        NOAGE: ${{ inputs.no_age && '1' || '' }}
       run: |
         case "$ONLY" in *[!a-z0-9,-]*) echo "::error::only may use a-z, 0-9, - and ,"; exit 1;; esac
-        node scripts/outreach-assets.mjs ${ONLY:+--only "$ONLY"}
+        node scripts/outreach-assets.mjs ${ONLY:+--only "$ONLY"} ${NOAGE:+--no-age}
         node scripts/outreach.mjs
     - name: Commit
       run: |
